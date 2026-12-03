@@ -6,6 +6,7 @@ import uvicorn
 from mcp.server.fastmcp import FastMCP
 from starlette.responses import Response
 from .utils import logger
+from .redact import register_secret
 
 # Initialize FastMCP server
 mcp_server = FastMCP("meta-ads")
@@ -52,6 +53,9 @@ def main():
     # Wrap with bearer token auth middleware if AUTH_TOKEN is set
     api_key = os.getenv("AUTH_TOKEN", "")
     if api_key:
+        # The claude.ai connector sends this as ?key=, which uvicorn's access
+        # log would print; registering it makes the log redaction scrub it.
+        register_secret(api_key)
         app = APIKeyAuthMiddleware(app, api_key=api_key)
 
     port = int(os.getenv("PORT", 8000))

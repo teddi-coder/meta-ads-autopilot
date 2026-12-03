@@ -11,6 +11,7 @@ import os
 from . import auth
 from .auth import needs_authentication, auth_manager, start_callback_server, shutdown_callback_server
 from .utils import logger
+from .redact import redact, register_secret
 
 class McpToolError(Exception):
     """Base class for MCP tool errors that must set isError: true.
@@ -147,6 +148,11 @@ async def make_api_request(
             hashlib.sha256,
         ).hexdigest()
 
+    # Remember the secrets so they are scrubbed from anything returned or logged.
+    register_secret(access_token)
+    register_secret(request_params.get("appsecret_proof"))
+    _secrets = (access_token, request_params.get("appsecret_proof", ""))
+
     # Logging the request (masking token for security)
     masked_params = {k: "***MASKED***" if k in ("access_token", "appsecret_proof") else v for k, v in request_params.items()}
     logger.debug(f"API Request: {method} {url}")
@@ -205,14 +211,17 @@ async def make_api_request(
             _log_meta_rate_limit_headers(response.headers, endpoint)
 
             # Ensure the response is JSON and return it as a dictionary
+            # Meta echoes access_token / appsecret_proof back in paging.next
+            # and paging.previous, so scrub the whole payload before any tool
+            # can return it.
             try:
-                return response.json()
+                return redact(response.json(), _secrets)
             except json.JSONDecodeError:
                 # If not JSON, return text content in a structured format
-                return {
+                return redact({
                     "text_response": response.text,
                     "status_code": response.status_code
-                }
+                }, _secrets)
         
         except httpx.HTTPStatusError as e:
             error_info = {}
@@ -220,6 +229,7 @@ async def make_api_request(
                 error_info = e.response.json()
             except:
                 error_info = {"status_code": e.response.status_code, "text": e.response.text}
+            error_info = redact(error_info, _secrets)
             
             logger.error(f"HTTP Error: {e.response.status_code} - {error_info}")
 
@@ -269,18 +279,20 @@ async def make_api_request(
                 "request_url": str(e.request.url)
             }
             
-            # Return a properly structured error object
-            return {
+            # Return a properly structured error object. request_url carries
+            # the token as a query param, so the whole object is scrubbed.
+            return redact({
                 "error": {
                     "message": f"HTTP Error: {e.response.status_code}",
                     "details": error_info,
                     "full_response": full_response
                 }
-            }
+            }, _secrets)
         
         except Exception as e:
-            logger.error(f"Request Error: {str(e)}")
-            return {"error": {"message": str(e)}}
+            safe = redact(str(e), _secrets)
+            logger.error(f"Request Error: {safe}")
+            return {"error": {"message": safe}}
 
 
 # Generic wrapper for all Meta API tools
@@ -415,17 +427,20 @@ def meta_api_tool(func):
                                 }, indent=2)
                 except Exception:
                     # Not JSON or other parsing error, wrap it in a dictionary
-                    return json.dumps({"data": result}, indent=2)
+                    return redact(json.dumps({"data": result}, indent=2))
             
             # If result is already a dictionary, ensure it's properly serialized
             if isinstance(result, dict):
-                return json.dumps(result, indent=2)
+                return redact(json.dumps(result, indent=2))
             
-            return result
+            # Last line of defence: no tool output may carry a secret, even if
+            # a tool built it from a raw URL or exception text.
+            return redact(result)
         except McpToolError:
             raise  # Let FastMCP set isError: true and refund the usage credit
         except Exception as e:
-            logger.error(f"Error in {func.__name__}: {str(e)}")
-            return json.dumps({"error": str(e)}, indent=2)
+            safe = redact(str(e))
+            logger.error(f"Error in {func.__name__}: {safe}")
+            return json.dumps({"error": safe}, indent=2)
 
     return wrapper 

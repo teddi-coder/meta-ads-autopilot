@@ -300,7 +300,7 @@ class AuthManager:
             return
             
         if self.token_info:
-            logger.info(f"Invalidating token: {self.token_info.access_token[:10]}...")
+            logger.info("Invalidating cached token")
             self.token_info = None
             
             # Signal that authentication is needed
@@ -416,7 +416,7 @@ def exchange_token_for_long_lived(short_lived_token):
         
         if response.status_code == 200:
             data = response.json()
-            logger.debug(f"Token exchange response: {data}")
+            logger.debug(f"Token exchange response received (keys: {sorted(data.keys())})")
             
             # Create TokenInfo from the response
             # The response includes access_token and expires_in (in seconds)

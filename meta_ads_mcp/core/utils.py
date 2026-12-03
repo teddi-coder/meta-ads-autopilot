@@ -68,6 +68,11 @@ def setup_logging():
     
     return logger
 
+# Scrub tokens from every log line (Graph API URLs carry access_token, and
+# uvicorn's access log carries the connector's ?key=) before anything logs.
+from .redact import install_log_redaction
+install_log_redaction()
+
 # Create the logger instance to be imported by other modules
 logger = setup_logging()
 
